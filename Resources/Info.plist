@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>ClaudeTouchBar</string>
+    <key>CFBundleDisplayName</key>
+    <string>Claude Touch Bar</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.fabienbounoir.claudetouchbar</string>
+    <key>CFBundleVersion</key>
+    <string>1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleExecutable</key>
+    <string>ClaudeTouchBar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+
+    <!-- Background agent: no Dock icon. -->
+    <key>LSUIElement</key>
+    <true/>
+
+    <!-- Shown when prompting for Accessibility access. -->
+    <key>NSAccessibilityUsageDescription</key>
+    <string>Claude Touch Bar needs Accessibility access to focus the terminal window of the session you tap.</string>
+
+    <!-- Needed to select the exact tab (AppleScript to Terminal / iTerm2). -->
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Claude Touch Bar uses Apple Events to switch your terminal to the tab of the session you tap.</string>
+</dict>
+</plist>
