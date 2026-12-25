@@ -15,17 +15,21 @@ final class ClaudeTouchBarTests: XCTestCase {
 
     /// Runs the real hook script, whose parent (this test) plays claude.
     private func hook(_ event: String, _ payload: [String: Any]) throws {
+        try run("claude-session-hook.sh", [event], payload.merging(["session_id": "s1", "cwd": "/x/proj"]) { a, _ in a })
+    }
+
+    private func run(_ name: String, _ arguments: [String], _ payload: [String: Any]) throws {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../hooks/claude-session-hook.sh")
+            .appendingPathComponent("../../hooks/" + name)
         let process = Process(), stdin = Pipe()
         process.executableURL = script
-        process.arguments = [event]
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
         process.environment = ProcessInfo.processInfo.environment
             .merging(["CLAUDE_TOUCHBAR_DIR": dir.appendingPathComponent("hooks").path]) { $1 }
         process.standardInput = stdin
         try process.run()
-        stdin.fileHandleForWriting.write(try JSONSerialization.data(
-            withJSONObject: payload.merging(["session_id": "s1", "cwd": "/x/proj"]) { a, _ in a }))
+        stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
         try stdin.fileHandleForWriting.close()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
@@ -107,6 +111,31 @@ final class ClaudeTouchBarTests: XCTestCase {
         XCTAssertGreaterThan(widths[0], 200)
         XCTAssertEqual(TouchBarController.fit(Array(repeating: 200, count: 12), quiet: Array(repeating: false, count: 12),
                                               into: 600, spacing: 6).max(), 100, "too many: scroll")
+    }
+
+    func testUsageKeepsTheFreshestFigure() throws {
+        let now = Date().timeIntervalSince1970.rounded()
+        func report(_ used: Double, resets: Double) throws -> Usage {
+            try run("claude-statusline.sh", [], ["rate_limits": ["five_hour": ["used_percentage": used, "resets_at": now + resets]]])
+            let data = try Data(contentsOf: dir.appendingPathComponent("hooks/usage.json"))
+            return Usage(json: try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]))
+        }
+        XCTAssertEqual(try report(42, resets: 900).fiveHour?.used, 0.42)
+        XCTAssertEqual(try report(30, resets: 900).fiveHour?.used, 0.42, "old figure from a quiet session")
+        XCTAssertEqual(try report(2, resets: 18000).fiveHour?.used, 0.02, "new window")
+        XCTAssertEqual(try report(42, resets: 900).fiveHour?.used, 0.02, "previous window")
+        XCTAssertTrue(Usage(json: ["five_hour": ["used_percentage": 50.0, "resets_at": now - 1]]).isEmpty, "expired")
+        XCTAssertTrue(load().isEmpty, "usage.json is not a session")
+    }
+
+    func testMascotMood() {
+        func mood(_ states: SessionState...) -> Mascot.Mood {
+            Mascot.mood(for: states.map { ClaudeSession(id: "a", state: $0, pid: 1) })
+        }
+        XCTAssertEqual(mood(.idle, .idle), .asleep)
+        XCTAssertEqual(mood(.idle, .done), .strolling)
+        XCTAssertEqual(mood(.done, .thinking), .working)
+        XCTAssertEqual(mood(.thinking, .waiting_input), .alert)
     }
 
     func testProcessLookup() {

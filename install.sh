@@ -23,12 +23,14 @@ BUILD_BIN="$(swift build -c release --package-path "$HERE" --show-bin-path)"
 echo "🪝 Hooks Claude Code…"
 mkdir -p "$BIN_DIR" "$(dirname "$SETTINGS")"
 install -m 755 "$HERE/hooks/claude-session-hook.sh" "$BIN_DIR/claude-session-hook"
+install -m 755 "$HERE/hooks/claude-statusline.sh" "$BIN_DIR/claude-touchbar-statusline"
 rm -f "$BIN_DIR/get-frontmost-window-info"      # helper of version 1
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 
 # Drop our hooks from every event, then add the current list: rerunning is
 # harmless and events we no longer use are cleaned up. Other hooks are kept.
-NEW="$(jq --arg cmd "$BIN_DIR/claude-session-hook" '
+# The status line feeds the usage gauges; one you already have is left alone.
+NEW="$(jq --arg cmd "$BIN_DIR/claude-session-hook" --arg line "$BIN_DIR/claude-touchbar-statusline" '
   .hooks = ((.hooks // {})
     | map_values(map(.hooks |= map(select((.command // "") | contains("claude-session-hook") | not)))
                  | map(select(.hooks | length > 0)))
@@ -37,11 +39,15 @@ NEW="$(jq --arg cmd "$BIN_DIR/claude-session-hook" '
             "PostToolUseFailure", "PreCompact", "Notification", "Stop", "StopFailure",
             "Interrupt", "SessionEnd") as $event (.;
       .hooks[$event] += [{hooks: [{type: "command", command: "\($cmd) \($event)", timeout: 5}]}])
+  | .statusLine //= {type: "command", command: $line}
 ' "$SETTINGS")"
 if [ "$NEW" != "$(jq . "$SETTINGS")" ]; then
   cp -p "$SETTINGS" "$SETTINGS.bak.$(date +%s)"
   printf '%s\n' "$NEW" > "$SETTINGS"
 fi
+
+jq -e '.statusLine.command | contains("claude-touchbar-statusline")' "$SETTINGS" >/dev/null ||
+  echo "ℹ️  Tu as déjà une barre de statut : les jauges de limites ne s'afficheront pas."
 
 echo "📲 Installation de l'app…"
 # Without this, `open` would just bring back the old version still in memory.
@@ -52,9 +58,11 @@ cp "$BUILD_BIN/ClaudeTouchBar" "$APP_DIR/Contents/MacOS/"
 cp "$HERE/Resources/Info.plist" "$APP_DIR/Contents/"
 cp "$HERE/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/"
 codesign --force --sign - "$APP_DIR"
-# An ad-hoc signature changes with each build, and macOS ties the Automation
-# permission to it: forget the stale one so that it asks again.
-tccutil reset AppleEvents "$BUNDLE_ID" >/dev/null 2>&1 || true
+# An ad-hoc signature changes with each build, and macOS ties the permissions
+# to it: forget the stale ones so that it asks again.
+for service in AppleEvents Accessibility PostEvent; do
+  tccutil reset "$service" "$BUNDLE_ID" >/dev/null 2>&1 || true
+done
 
 open "$APP_DIR"
 

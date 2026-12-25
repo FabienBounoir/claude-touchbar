@@ -18,15 +18,20 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private let bar = NSTouchBar()
     private let trayItem = NSCustomTouchBarItem(identifier: .tray)
     private let trayButton = NSButton(title: SessionPill.spark, target: nil, action: nil)
+    private let content = NSView()          // everything below lives in here
     private let scroll = NSScrollView()
-    private let strip = NSView()
+    private let strip = NSView()            // the pills
+    private let mascot = Mascot()
+    private let usageView = UsageView()
+    private var actions: SessionActions?    // shown instead, after a long press
 
     private var config: Config
     private var sessions: [ClaudeSession] = []
+    private var usage = Usage(json: [:])
     private var pills: [String: SessionPill] = [:]
     private var seen: [String: SessionState] = [:]    // alerts already tapped
     private var clock: Timer?
-    private lazy var scrollWidth = scroll.widthAnchor.constraint(equalToConstant: width)
+    private lazy var contentWidth = content.widthAnchor.constraint(equalToConstant: width)
 
     init(config: Config) {
         self.config = config
@@ -37,7 +42,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         scroll.hasHorizontalScroller = false
         scroll.horizontalScrollElasticity = .allowed
         scroll.verticalScrollElasticity = .none
-        scrollWidth.isActive = true
+        [scroll, mascot, usageView].forEach(content.addSubview)
+        contentWidth.isActive = true
+        content.heightAnchor.constraint(equalToConstant: SessionPill.height).isActive = true
         bar.delegate = self
         applyWidth()
 
@@ -76,17 +83,22 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func applyWidth() {
-        scrollWidth.constant = width
+        contentWidth.constant = width
         // Next to the Control Strip, the system provides the close box.
         bar.defaultItemIdentifiers = config.fullWidth ? [.close, .sessions] : [.sessions]
     }
 
-    func update(sessions: [ClaudeSession]) {
+    func update(sessions: [ClaudeSession], usage: Usage) {
         let wasEmpty = self.sessions.isEmpty
+        let finished = sessions.contains { new in
+            new.state == .done && self.sessions.contains { $0.id == new.id && $0.state.isWorking }
+        }
         self.sessions = sessions
+        self.usage = usage
         seen = seen.filter { id, state in sessions.contains { $0.id == id && $0.state == state } }
         updateTray()
         render(animated: !wasEmpty)
+        if finished { mascot.celebrate() }
         // With nothing to show, give the Touch Bar back to the front app.
         if wasEmpty != sessions.isEmpty { show() }
     }
@@ -108,12 +120,14 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     private func render(animated: Bool) {
         let now = Date()
+        let room = width - (usage.isEmpty ? 0 : UsageView.width + Self.spacing)
+            - (config.mascot ? Mascot.minWidth + Self.spacing : 0)
         // Two sessions in the same folder: show their names instead.
         let folders = Dictionary(grouping: sessions, by: \.folder)
         let titles = sessions.map { folders[$0.folder]!.count > 1 && !$0.title.isEmpty ? $0.title : $0.folder }
         let widths = Self.fit(zip(sessions, titles).map {
             SessionPill.idealWidth($0, title: $1, config: config, now: now)
-        }, quiet: sessions.map { !$0.state.isWorking && !$0.state.needsAttention }, into: width, spacing: Self.spacing)
+        }, quiet: sessions.map { !$0.state.isWorking && !$0.state.needsAttention }, into: room, spacing: Self.spacing)
 
         for (id, pill) in pills where !sessions.contains(where: { $0.id == id }) {
             pills[id] = nil
@@ -130,6 +144,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                 let pill = SessionPill(session: session)
                 pill.target = self
                 pill.action = #selector(tapped)
+                let press = NSPressGestureRecognizer(target: self, action: #selector(pressed))
+                press.allowedTouchTypes = .direct
+                press.minimumPressDuration = 0.45
+                pill.addGestureRecognizer(press)
                 pill.frame = frame.offsetBy(dx: animated ? 40 : 0, dy: 0)
                 pill.alphaValue = animated ? 0 : 1
                 strip.addSubview(pill)
@@ -141,7 +159,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                         blink: config.blinkEnabled && style.blink && seen[session.id] == nil, now: now)
             frames.append((pill, frame))
         }
-        strip.setFrameSize(NSSize(width: max(width, x - Self.spacing), height: SessionPill.height))
+        scroll.frame = NSRect(x: 0, y: 0, width: room, height: SessionPill.height)
+        strip.setFrameSize(NSSize(width: max(room, x - Self.spacing), height: SessionPill.height))
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated ? 0.35 : 0
@@ -151,6 +170,16 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
                 pill.animator().alphaValue = 1
             }
         }
+        // The mascot gets whatever the pills leave, and at least its corner.
+        let free = min(x, room + Self.spacing)
+        mascot.isHidden = !config.mascot
+        mascot.frame = NSRect(x: free, y: 0, width: room + Self.spacing + Mascot.minWidth - free, height: SessionPill.height)
+        mascot.update(Mascot.mood(for: sessions))
+        usageView.isHidden = usage.isEmpty
+        usageView.setFrameOrigin(NSPoint(x: width - UsageView.width, y: 0))
+        usageView.update(usage)
+
+        if let actions, !sessions.contains(where: { $0.id == actions.session.id }) { closeActions() }
         updateClock()
     }
 
@@ -183,9 +212,36 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     @objc private func tapped(_ pill: SessionPill) {
+        guard actions == nil else { return }            // end of a long press
         seen[pill.session.id] = pill.session.state      // stop pulsing, message received
         render(animated: true)
         WindowFocuser.focus(session: pill.session)
+    }
+
+    // MARK: - Long press
+
+    @objc private func pressed(_ press: NSPressGestureRecognizer) {
+        guard press.state == .began, let pill = press.view as? SessionPill else { return }
+        openActions(for: pill.session)
+    }
+
+    private func openActions(for session: ClaudeSession) {
+        closeActions()
+        let view = SessionActions(session: session) { [weak self] in self?.closeActions() }
+        view.frame = NSRect(x: 0, y: 0, width: width, height: SessionPill.height)
+        content.addSubview(view)
+        actions = view
+        scroll.superview?.subviews.forEach { $0.animator().alphaValue = $0 === view ? 1 : 0 }
+        // Nobody chose anything: back to the sessions.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak view] in
+            if let view, self?.actions === view { self?.closeActions() }
+        }
+    }
+
+    private func closeActions() {
+        actions?.removeFromSuperview()
+        actions = nil
+        content.subviews.forEach { $0.animator().alphaValue = 1 }
     }
 
     // MARK: - NSTouchBarDelegate
@@ -201,7 +257,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
             item.view = button
         case .sessions:
-            item.view = scroll
+            item.view = content
         default:
             return nil
         }

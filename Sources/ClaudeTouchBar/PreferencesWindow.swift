@@ -20,6 +20,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     private var baseSlider: NSSlider!
     private var compactSwitch: NSButton!
     private var fullWidthSwitch: NSButton!
+    private var mascotSwitch: NSButton!
     private var sortPopup: NSPopUpButton!
     private var idleSlider: NSSlider!
     private var idleLabel: NSTextField!
@@ -64,6 +65,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         baseSlider?.doubleValue = Double(cfg.baseAlpha)
         compactSwitch?.state = cfg.compact ? .on : .off
         fullWidthSwitch?.state = cfg.fullWidth ? .on : .off
+        mascotSwitch?.state = cfg.mascot ? .on : .off
         sortPopup?.selectItem(at: sortModes.firstIndex(of: cfg.sort) ?? 0)
         idleSlider?.doubleValue = cfg.idleAfterSeconds
         idleLabel?.stringValue = idleText(cfg.idleAfterSeconds)
@@ -127,6 +129,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
                                  target: self, action: #selector(compactToggled))
         fullWidthSwitch = NSButton(checkboxWithTitle: "Pleine largeur (masque luminosité et volume)",
                                    target: self, action: #selector(fullWidthToggled))
+        mascotSwitch = NSButton(checkboxWithTitle: "Mascotte", target: self, action: #selector(mascotToggled))
 
         sortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         sortPopup.addItems(withTitles: ["Attention d'abord", "Plus récent", "Nom"])
@@ -148,6 +151,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         grid.addRow(with: [rightLabel("Intensité (normale)"), baseSlider])
         grid.addRow(with: [NSGridCell.emptyContentView, compactSwitch])
         grid.addRow(with: [NSGridCell.emptyContentView, fullWidthSwitch])
+        grid.addRow(with: [NSGridCell.emptyContentView, mascotSwitch])
         grid.addRow(with: [rightLabel("Tri"), sortPopup])
         grid.addRow(with: [rightLabel("Inactif après"), hstack([idleSlider, idleLabel])])
         grid.column(at: 0).xPlacement = .trailing
@@ -313,6 +317,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
 
     @objc private func fullWidthToggled(_ sender: NSButton) {
         mutate { $0.fullWidth = sender.state == .on }
+    }
+
+    @objc private func mascotToggled(_ sender: NSButton) {
+        mutate { $0.mascot = sender.state == .on }
     }
 
     @objc private func sortChanged(_ sender: NSPopUpButton) {

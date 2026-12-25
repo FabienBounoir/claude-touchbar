@@ -22,6 +22,7 @@ struct Config {
     var baseAlpha: CGFloat
     var compact: Bool            // show only the icon (no directory name)
     var fullWidth: Bool          // cover the Control Strip too
+    var mascot: Bool
     var sort: SessionSort
     var idleAfterSeconds: Double // 0 = never; otherwise stale non-attention sessions show as idle
     var styles: [SessionState: StateStyle]
@@ -39,6 +40,7 @@ struct Config {
         baseAlpha: 0.35,
         compact: false,
         fullWidth: false,
+        mascot: true,
         sort: .attention,
         idleAfterSeconds: 600,
         styles: [
@@ -104,6 +106,7 @@ final class ConfigStore {
             "baseAlpha": Double(c.baseAlpha),
             "compact": c.compact,
             "fullWidth": c.fullWidth,
+            "mascot": c.mascot,
             "sort": c.sort.rawValue,
             "idleAfterSeconds": c.idleAfterSeconds,
             "states": states,
@@ -129,6 +132,7 @@ final class ConfigStore {
         if let v = json["baseAlpha"] as? Double { cfg.baseAlpha = CGFloat(max(0, min(1, v))) }
         if let v = json["compact"] as? Bool { cfg.compact = v }
         if let v = json["fullWidth"] as? Bool { cfg.fullWidth = v }
+        if let v = json["mascot"] as? Bool { cfg.mascot = v }
         if let v = json["sort"] as? String, let s = SessionSort(rawValue: v) { cfg.sort = s }
         if let v = json["idleAfterSeconds"] as? Double, v >= 0 { cfg.idleAfterSeconds = v }
 

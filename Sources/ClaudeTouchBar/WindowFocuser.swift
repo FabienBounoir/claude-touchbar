@@ -5,7 +5,8 @@ enum WindowFocuser {
 
     /// Everything is derived from the claude process at tap time, so it stays
     /// right whatever window was in front when the session started.
-    static func focus(session: ClaudeSession) {
+    /// `then` runs only once the exact tab is known to be in front.
+    static func focus(session: ClaudeSession, then: ((NSRunningApplication) -> Void)? = nil) {
         guard let terminal = terminalApp(of: session.pid) else {
             NSLog("focus: no app owns pid %d", session.pid)
             NSSound.beep()
@@ -13,12 +14,34 @@ enum WindowFocuser {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             if let script = tabScripts[terminal.bundleIdentifier ?? ""], let tty = tty(of: session.pid),
-               runAppleScript(script, arg: tty) { return }
+               runAppleScript(script, arg: tty) {
+                if let then { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { then(terminal) } }
+                return
+            }
             // Other terminals and editors: bring the app forward.
             guard let url = terminal.bundleURL else { return }
             let options = NSWorkspace.OpenConfiguration()
             options.activates = true
             NSWorkspace.shared.openApplication(at: url, configuration: options)
+        }
+    }
+
+    /// Whether `interrupt` can work: it needs to select the exact tab.
+    static func canInterrupt(_ session: ClaudeSession) -> Bool {
+        session.state.isWorking && tabScripts[terminalApp(of: session.pid)?.bundleIdentifier ?? ""] != nil
+    }
+
+    /// Press Esc in the session's tab, as the user would. Signals are no use
+    /// here: SIGINT makes Claude Code quit altogether.
+    static func interrupt(session: ClaudeSession) {
+        // First time: macOS asks for the Accessibility permission.
+        guard CGPreflightPostEventAccess() || CGRequestPostEventAccess() else { return }
+        focus(session: session) { terminal in
+            guard terminal.isActive else { return }
+            for down in [true, false] {
+                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?
+                    .postToPid(terminal.processIdentifier)
+            }
         }
     }
 

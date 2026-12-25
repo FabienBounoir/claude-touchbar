@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshUI() {
         let display = SessionPresenter.display(sessions, config: configStore.config, now: Date())
-        touchBar.update(sessions: display)
+        touchBar.update(sessions: display, usage: monitor.usage)
         statusBar.update(sessions: display)
     }
 }

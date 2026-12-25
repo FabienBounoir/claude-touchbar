@@ -17,8 +17,8 @@ final class SessionPill: NSButton {
 
     private let fill = CALayer()
     private let icon = CALayer()
-    private let titleLayer = CATextLayer()
-    private let activityLayer = CATextLayer()
+    private let titleLayer = CATextLayer.touchBar(titleFont)
+    private let activityLayer = CATextLayer.touchBar(activityFont)
     private let gauge = CALayer()
 
     private(set) var session: ClaudeSession
@@ -36,11 +36,7 @@ final class SessionPill: NSButton {
         layer!.masksToBounds = true
         layer!.backgroundColor = NSColor(white: 0.16, alpha: 1).cgColor
 
-        for (text, font) in [(titleLayer, Self.titleFont), (activityLayer, Self.activityFont)] {
-            text.font = font
-            text.fontSize = font.pointSize
-            text.truncationMode = .end
-            text.contentsScale = 2
+        for text in [titleLayer, activityLayer] {
             // Keeps white text readable when the fill pulses to full colour.
             text.shadowColor = .black
             text.shadowOpacity = 0.55
@@ -74,7 +70,7 @@ final class SessionPill: NSButton {
         if config.compact { return 42 }
         // Activity changes several times a second while Claude works: a fixed
         // width there keeps the whole bar from jittering.
-        if session.state.isWorking { return 260 }
+        if session.state.isWorking { return 210 }
         func width(_ text: String, _ font: NSFont) -> CGFloat {
             (text as NSString).size(withAttributes: [.font: font]).width
         }
@@ -119,8 +115,7 @@ final class SessionPill: NSButton {
     private func updateGauge(_ context: Double?) {
         let used = context ?? 0
         gauge.isHidden = context == nil
-        gauge.backgroundColor = (used > 0.85 ? NSColor.systemRed : used > 0.6 ? .systemOrange
-                                    : NSColor(white: 1, alpha: 0.55)).cgColor
+        gauge.backgroundColor = NSColor.gauge(used).cgColor
         gauge.frame = CGRect(x: 0, y: bounds.height - 2, width: bounds.width * used, height: 2)
     }
 

@@ -14,6 +14,7 @@ final class SessionMonitor {
     private let hookDir: String
     private var stream: FSEventStreamRef?
     private var sessions: [ClaudeSession] = []
+    private(set) var usage = Usage(json: [:])
     private var transcripts: [String: (modified: Date, tokens: Int)] = [:]
 
     /// Called on the main thread whenever something changed.
@@ -50,8 +51,10 @@ final class SessionMonitor {
     /// Also called periodically: a crashed session writes no file.
     func reload() {
         let next = load()
-        guard next != sessions else { return }
+        let nextUsage = Usage(json: Self.read(hookDir + "/usage.json") ?? [:])
+        guard next != sessions || nextUsage != usage else { return }
         sessions = next
+        usage = nextUsage
         onSessionsChanged?(next)
     }
 
@@ -154,10 +157,13 @@ final class SessionMonitor {
             .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }
             .compactMap { file in
                 let path = "\(dir)/\(file)"
-                guard let data = FileManager.default.contents(atPath: path),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-                return (path, json)
+                return read(path).map { (path, $0) }
             }
+    }
+
+    private static func read(_ path: String) -> [String: Any]? {
+        FileManager.default.contents(atPath: path)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
     // ponytail: a recycled pid would keep a crashed session on screen; compare
