@@ -9,9 +9,9 @@
     <key>CFBundleIdentifier</key>
     <string>com.fabienbounoir.claudetouchbar</string>
     <key>CFBundleVersion</key>
-    <string>1.0</string>
+    <string>2.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>2.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
@@ -24,10 +24,6 @@
     <!-- Background agent: no Dock icon. -->
     <key>LSUIElement</key>
     <true/>
-
-    <!-- Shown when prompting for Accessibility access. -->
-    <key>NSAccessibilityUsageDescription</key>
-    <string>Claude Touch Bar needs Accessibility access to focus the terminal window of the session you tap.</string>
 
     <!-- Needed to select the exact tab (AppleScript to Terminal / iTerm2). -->
     <key>NSAppleEventsUsageDescription</key>

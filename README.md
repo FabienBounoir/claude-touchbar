@@ -4,7 +4,7 @@
 
 **Voir l'état de toutes tes sessions Claude Code en un coup d'œil — dans la Touch Bar.**
 
-Chaque session devient une pastille colorée : couleur + icône selon l'état, clignotement quand Claude t'attend, et **un clic ramène la fenêtre _et l'onglet exact_** du terminal concerné.
+Chaque session devient une pastille animée : ce que Claude est en train de faire, depuis combien de temps, et combien de contexte il lui reste. **Un appui ouvre l'onglet exact** du terminal.
 
 <br/>
 
@@ -20,136 +20,76 @@ Chaque session devient une pastille colorée : couleur + icône selon l'état, c
 
 ## ✨ Fonctionnalités
 
-- 🎨 **Une pastille par session**, triée *« ce qui t'attend d'abord »* : demandes d'autorisation / questions → terminé → en cours → inactif.
-- 🔔 **Clignotement** des sessions qui réclament ton attention (configurable).
-- 👆 **Clic = focus de l'onglet exact** (pas seulement la fenêtre) — gère Terminal.app et iTerm2, et restaure même une fenêtre réduite.
-- 📜 **Liste défilante** (NSScrubber) : autant de sessions que tu veux, plus un **mode compact** (icône seule) pour en caser plus.
-- 🤖 **Icône de barre de menus dynamique** : passe en `🔴 N` quand N sessions t'attendent, et son menu liste toutes les sessions (clic pour focus — pratique sur un Mac **sans** Touch Bar).
-- ⚙️ **Fenêtre de Préférences native** : emoji (avec palette macOS), symbole SF, couleur et clignotement **par état**, plus vitesse, tri, mode compact et délai d'inactivité. Tout s'applique **en direct**.
-- 🪝 **Zéro parsing de terminal** : l'état vient des **hooks** de Claude Code, donc fiable.
+- **Activité en direct** sur deux lignes : le projet, puis `Écrit Main.swift`, `$ npm test`, `Réfléchit 1:23`, `Autoriser Bash ?`, `Fini en 4:12`… Si deux sessions partagent un dossier, leur nom de session les distingue.
+- **Jauge de contexte** en bas de chaque pastille : blanche, orange au-delà de 60 %, rouge au-delà de 85 %.
+- **Animations par état** : étoile de Claude qui scintille, outil qui s'agite, secousse quand on t'attend, éclat quand c'est fini. Elles tournent dans Core Animation (0 % de CPU pour l'app) et respectent « Réduire les animations » (le clignotement, lui, se règle dans les Préférences).
+- **Ce qui t'attend d'abord** : autorisations et questions → terminé → en cours → inactif. Appuyer sur une pastille arrête son clignotement.
+- **Appui = onglet exact** dans Terminal.app et iTerm2. Ailleurs (VS Code, Ghostty…), l'app est ramenée devant.
+- **Bouton ✻ dans le Control Strip** pour ouvrir ou fermer la barre, rouge quand on t'attend. macOS n'y affiche qu'une seule app tierce à la fois.
+- **Barre de menus** : `🔴 N` quand N sessions t'attendent, liste des sessions avec contexte et modèle.
+- Sans session, la Touch Bar est rendue à l'app active.
 
-## 🔧 Comment ça marche
+## 🚀 Installation et mise à jour
 
-Plutôt que d'intercepter le binaire `claude` et de lire sa sortie (fragile — c'est une UI plein écran), on s'appuie sur les **hooks** de Claude Code, qui rapportent l'état de façon fiable.
-
-```
-Hooks Claude Code ──► claude-session-hook ──► /tmp/claude-sessions/<id>.json
-   (settings.json)        (bash + jq)                    │
-                                                         │ FSEvents
-                                                         ▼
-                                            ClaudeTouchBar.app (Swift)
-                                       rend la Touch Bar · focus les onglets
-```
-
-| Composant | Rôle |
-|---|---|
-| `hooks/claude-session-hook.sh` | Sur chaque évènement de hook, écrit un fichier JSON par session. |
-| `Sources/GetFrontmostWindow` | Petit binaire qui imprime la fenêtre au premier plan en JSON (sans aucune permission). |
-| `Sources/ClaudeTouchBar` | L'agent en barre de menus : surveille `/tmp/claude-sessions`, rend la Touch Bar, focus les onglets. |
-| `Sources/DFRSupport` | Pont Objective-C vers l'API privée de la Touch Bar (affichage système). |
-
-### États
-
-| État | Défaut | Couleur | Déclencheur (hook) |
-|---|---|---|---|
-| `starting` | 🔄 | gris | `SessionStart` |
-| `thinking` | 🤔 | orange | `UserPromptSubmit`, `PostToolUse` |
-| `tool_running` | ⚙️ | orange | `PreToolUse` (tâche = nom de l'outil) |
-| `done` | ✅ | vert | `Stop` / `SubagentStop` (tour terminé) |
-| `waiting_input` | 💬 | bleu | `Notification` (Claude t'attend) |
-| `waiting_approval` | ❓ | jaune | `Notification` (demande de permission) |
-| `error` | ❌ | rouge | `Notification` (error/failed) |
-| `idle` | 💤 | gris | auto après `idleAfterSeconds` sans activité |
-
-Le fichier de session est supprimé sur `SessionEnd`, et l'app retire les sessions dont le terminal est mort (donc rien ne traîne après un crash).
-
-## ✅ Prérequis
-
-- macOS 13+ (la Touch Bar marche sur 13–15 ; sur un Mac sans Touch Bar, l'app reste utile via la barre de menus).
-- La toolchain **Swift / Xcode** (`swift build`) et **`jq`**.
-- **Claude Code** installé.
-
-## 🚀 Installation
+Prérequis : macOS 13+, Xcode (`swift build`), `jq`, Claude Code.
 
 ```bash
-cd claude-touch-bar
 ./install.sh
 ```
 
-L'installeur :
-1. compile le paquet Swift (`swift build -c release`) ;
-2. installe `get-frontmost-window-info` et `claude-session-hook` dans `~/.local/bin` ;
-3. **fusionne** les hooks dans `~/.claude/settings.json` (une sauvegarde `.bak` horodatée est gardée ; relancer ne crée pas de doublons) ;
-4. empaquette `~/Applications/ClaudeTouchBar.app`, le signe ad-hoc et le lance.
+Relancer la même commande met à jour : l'ancienne version est quittée et remplacée. Les hooks sont fusionnés dans `~/.claude/settings.json` (sauvegarde `.bak` si le fichier change, tes autres hooks sont conservés). L'app s'ajoute aux éléments d'ouverture, ce qui se désactive dans son menu.
 
-Ensuite :
+Au premier appui sur une pastille, macOS demande d'autoriser le contrôle de Terminal : c'est ce qui permet de changer d'onglet. La question revient après chaque mise à jour, car l'app est signée ad hoc.
 
-- **Accorde l'Accessibilité** si demandé (Réglages Système ▸ Confidentialité et sécurité ▸ Accessibilité → activer *ClaudeTouchBar*). Sert au focus de fenêtre.
-- **Autorise l'Automation** au premier clic sur une pastille (« ClaudeTouchBar souhaite contrôler Terminal » → Autoriser). C'est ce qui permet le **changement d'onglet**.
-- **Ouvre une nouvelle session Claude Code** — les hooks ne s'attachent qu'aux sessions démarrées après l'installation.
+## 🔧 Comment ça marche
+
+```
+hooks Claude Code ─► claude-session-hook ─► /tmp/claude-sessions/<id>.json ─┐
+                                                                            ├─► ClaudeTouchBar.app
+Claude Code ─────────────────────────────► ~/.claude/sessions/<pid>.json ───┘
+```
+
+- Le **hook** (bash + un seul `jq`, environ 20 ms) donne le détail : outil, question, erreur.
+- Le **registre de Claude Code** donne la liste des sessions, leur process, leur nom et leur statut. Il n'est pas documenté ; s'il disparaît, les hooks suffisent.
+- Le terminal et l'onglet sont déduits du process `claude` au moment de l'appui.
+- Le contexte vient de la dernière réponse dans le transcript, rapportée à la taille de fenêtre du modèle.
+
+| État | Quand |
+|---|---|
+| `starting` | session ouverte |
+| `thinking` | Claude réfléchit ou compacte |
+| `tool_running` | un outil tourne |
+| `waiting_input` | Claude pose une question |
+| `waiting_approval` | autorisation ou plan à valider |
+| `done` | tour terminé |
+| `error` | erreur d'API, limite d'usage… |
+| `idle` | interrompu, ou rien depuis `idleAfterSeconds` |
 
 ## ⚙️ Configuration
 
-Le plus simple : **🤖 ▸ Préférences…** (capture ci-dessus). Par état tu choisis un **emoji** (bouton 😀 = palette macOS), un **symbole SF**, une **couleur** et le **clignotement** ; plus les réglages globaux. Tout s'applique en direct.
+**🤖 ▸ Préférences…**, appliqué en direct et stocké dans `~/.config/claude-touchbar/config.json` (rechargé à chaud) :
 
-Tout est stocké dans `~/.config/claude-touchbar/config.json` (créé au premier lancement), éditable à la main et **rechargé à chaud** :
-
-```json
-{
-  "blinkEnabled": true,          // interrupteur global du clignotement
-  "blinkIntervalSeconds": 0.6,   // période de pulsation
-  "blinkDimAlpha": 0.12,         // opacité au creux de la pulsation
-  "baseAlpha": 0.35,             // opacité normale du fond
-  "compact": false,              // n'afficher que l'icône (sans le nom)
-  "sort": "attention",           // "attention" | "recent" | "name"
-  "idleAfterSeconds": 600,       // une session figée passe en idle (0 = jamais)
-  "states": {
-    "waiting_input":    { "icon": "💬", "symbol": "",         "color": "#0A84FF", "blink": true },
-    "waiting_approval": { "icon": "❓", "symbol": "bell.fill", "color": "#FFD60A", "blink": true },
-    "tool_running":     { "icon": "⚙️", "symbol": "",         "color": "#FF9F0A", "blink": false }
-    // … une entrée par état
-  }
-}
-```
-
-Par état : **`icon`** (emoji), **`symbol`** (nom d'un [SF Symbol](https://developer.apple.com/sf-symbols/) optionnel, prioritaire sur l'emoji), **`color`** (`#RRGGBB[AA]`), **`blink`**.
+| Clé | Rôle |
+|---|---|
+| `blinkEnabled`, `blinkIntervalSeconds` | clignotement des alertes et sa vitesse |
+| `baseAlpha`, `blinkDimAlpha` | les deux intensités entre lesquelles le fond clignote |
+| `compact` | icône seule |
+| `fullWidth` | toute la Touch Bar, en masquant luminosité et volume |
+| `sort` | `attention`, `recent` ou `name` |
+| `idleAfterSeconds` | délai avant `idle` (0 = jamais) |
+| `states.<état>` | `icon` (emoji, ou `✻` pour l'étoile animée), `symbol` (SF Symbol, prioritaire), `color`, `blink` |
 
 ## 🗑 Désinstallation
 
+Décoche « Ouvrir au démarrage » et quitte l'app depuis son menu, puis :
+
 ```bash
-# restaurer la sauvegarde des réglages la plus récente
-ls -t ~/.claude/settings.json.bak.* | head -1 | xargs -I{} cp {} ~/.claude/settings.json
-rm -f ~/.local/bin/get-frontmost-window-info ~/.local/bin/claude-session-hook
-rm -rf ~/Applications/ClaudeTouchBar.app /tmp/claude-sessions ~/.config/claude-touchbar
+S=~/.claude/settings.json; cp $S $S.bak
+jq '.hooks |= (map_values(map(select(any(.hooks[]; (.command // "") | contains("claude-session-hook")) | not))) | with_entries(select(.value != [])))' $S.bak > $S
+rm -rf ~/.local/bin/claude-session-hook ~/Applications/ClaudeTouchBar.app /tmp/claude-sessions ~/.config/claude-touchbar
 ```
-(Quitte d'abord l'app via le menu 🤖.)
 
 ## ⚠️ Notes
 
-- **APIs privées.** Afficher une Touch Bar sans fenêtre clé utilise des SPI AppKit (`presentSystemModalTouchBar:`, `_AXUIElementGetWindow`) — stables depuis des années mais non documentées.
-- **Onglets.** Le focus d'onglet marche sur **Terminal.app** et **iTerm2** (via le `tty`, résolu même si Claude Code détache les hooks). Sur d'autres terminaux, repli sur le focus de fenêtre.
-- **Pas signé pour distribution.** App locale, signée ad-hoc, hors sandbox.
-
-## 🗂 Structure
-
-```
-claude-touch-bar/
-├── README.md
-├── install.sh
-├── Package.swift
-├── hooks/claude-session-hook.sh
-├── tools/make-icon.swift              (génère l'icône de l'app)
-├── Resources/                         (Info.plist, AppIcon.icns, captures)
-└── Sources/
-    ├── GetFrontmostWindow/main.swift
-    ├── DFRSupport/                    (pont ObjC vers la SPI Touch Bar)
-    └── ClaudeTouchBar/
-        ├── main.swift · AppDelegate.swift
-        ├── SessionMonitor.swift        (watcher FSEvents)
-        ├── SessionState.swift          (modèle + tri/idle)
-        ├── Config.swift                (réglages + store, hot-reload)
-        ├── TouchBarController.swift     (rendu Touch Bar + scroll + clignotement)
-        ├── WindowFocuser.swift         (focus onglet/fenêtre)
-        ├── PreferencesWindow.swift     (fenêtre de réglages native)
-        └── StatusBarItem.swift         (barre de menus)
-```
+- L'affichage système dans la Touch Bar passe par des API privées d'AppKit, stables depuis des années mais non documentées.
+- Tests : `swift test`.

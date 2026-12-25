@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Build + install Claude Touch Bar:
-#   1. compile the Swift package (app + window helper)
-#   2. install the helper and the hook script into ~/.local/bin
+# Build + install (or update) Claude Touch Bar:
+#   1. compile the Swift package
+#   2. install the hook script into ~/.local/bin
 #   3. wire the Claude Code hooks into ~/.claude/settings.json
-#   4. package and launch the menu-bar app
+#   4. package the menu-bar app, replace the running one, launch it
 #
 set -euo pipefail
 
@@ -12,74 +12,57 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/Applications/ClaudeTouchBar.app"
 SETTINGS="$HOME/.claude/settings.json"
-SESSION_DIR="/tmp/claude-sessions"
+BUNDLE_ID="com.fabienbounoir.claudetouchbar"
 
-echo "📦 Installing Claude Touch Bar..."
-mkdir -p "$BIN_DIR" "$SESSION_DIR"
+command -v jq >/dev/null || { echo "❌ jq est requis : brew install jq"; exit 1; }
 
-# ── 1. Build ─────────────────────────────────────────────────────────────
-echo "🔨 Building (swift build -c release)..."
-( cd "$HERE" && swift build -c release )
-BUILD_BIN="$(cd "$HERE" && swift build -c release --show-bin-path)"
+echo "🔨 Compilation…"
+swift build -c release --package-path "$HERE"
+BUILD_BIN="$(swift build -c release --package-path "$HERE" --show-bin-path)"
 
-# ── 2. Install the helper + hook script ──────────────────────────────────
-echo "📥 Installing helper + hook into $BIN_DIR..."
-install -m 755 "$BUILD_BIN/GetFrontmostWindow"     "$BIN_DIR/get-frontmost-window-info"
+echo "🪝 Hooks Claude Code…"
+mkdir -p "$BIN_DIR" "$(dirname "$SETTINGS")"
 install -m 755 "$HERE/hooks/claude-session-hook.sh" "$BIN_DIR/claude-session-hook"
-
-# ── 3. Wire up the Claude Code hooks ─────────────────────────────────────
-echo "🪝 Configuring Claude Code hooks in $SETTINGS..."
-mkdir -p "$(dirname "$SETTINGS")"
+rm -f "$BIN_DIR/get-frontmost-window-info"      # helper of version 1
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
-cp "$SETTINGS" "$SETTINGS.bak.$(date +%s)"   # always keep a backup
 
-HOOK_CMD="$BIN_DIR/claude-session-hook"
-TMP="$(mktemp)"
-jq --arg cmd "$HOOK_CMD" '
-  def ev($name): {hooks: [ {type: "command", command: ($cmd + " " + $name)} ]};
-  .hooks //= {}
-  | reduce ["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","Notification","Stop","SubagentStop","SessionEnd"][] as $name (
-      .;
-      .hooks[$name] = (
-        ((.hooks[$name] // [])
-          | map(select( any(.hooks[]?; (.command // "") | contains("claude-session-hook")) | not )))
-        + [ ev($name) ]
-      )
-    )
-' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+# Drop our hooks from every event, then add the current list: rerunning is
+# harmless and events we no longer use are cleaned up. Other hooks are kept.
+NEW="$(jq --arg cmd "$BIN_DIR/claude-session-hook" '
+  .hooks = ((.hooks // {})
+    | map_values(map(.hooks |= map(select((.command // "") | contains("claude-session-hook") | not)))
+                 | map(select(.hooks | length > 0)))
+    | with_entries(select(.value | length > 0)))
+  | reduce ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
+            "PostToolUseFailure", "PreCompact", "Notification", "Stop", "StopFailure",
+            "Interrupt", "SessionEnd") as $event (.;
+      .hooks[$event] += [{hooks: [{type: "command", command: "\($cmd) \($event)", timeout: 5}]}])
+' "$SETTINGS")"
+if [ "$NEW" != "$(jq . "$SETTINGS")" ]; then
+  cp -p "$SETTINGS" "$SETTINGS.bak.$(date +%s)"
+  printf '%s\n' "$NEW" > "$SETTINGS"
+fi
 
-# ── 4. Package the .app bundle ───────────────────────────────────────────
-echo "📲 Packaging $APP_DIR..."
+echo "📲 Installation de l'app…"
+# Without this, `open` would just bring back the old version still in memory.
+pkill -x ClaudeTouchBar 2>/dev/null && sleep 1 || true
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-cp "$BUILD_BIN/ClaudeTouchBar" "$APP_DIR/Contents/MacOS/ClaudeTouchBar"
-cp "$HERE/Resources/Info.plist" "$APP_DIR/Contents/Info.plist"
+cp "$BUILD_BIN/ClaudeTouchBar" "$APP_DIR/Contents/MacOS/"
+cp "$HERE/Resources/Info.plist" "$APP_DIR/Contents/"
+cp "$HERE/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/"
+codesign --force --sign - "$APP_DIR"
+# An ad-hoc signature changes with each build, and macOS ties the Automation
+# permission to it: forget the stale one so that it asks again.
+tccutil reset AppleEvents "$BUNDLE_ID" >/dev/null 2>&1 || true
 
-# App icon — regenerate from the vector source if it isn't committed.
-if [ ! -f "$HERE/Resources/AppIcon.icns" ]; then
-  echo "🎨 Generating app icon..."
-  swift "$HERE/tools/make-icon.swift" /tmp/ClaudeTouchBar.iconset >/dev/null
-  iconutil -c icns /tmp/ClaudeTouchBar.iconset -o "$HERE/Resources/AppIcon.icns"
-fi
-cp "$HERE/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
-
-# Ad-hoc sign so Accessibility permission sticks to a stable identity.
-codesign --force --sign - "$APP_DIR" 2>/dev/null || \
-  echo "⚠️  codesign failed; the app will still run but may re-prompt for Accessibility."
-
-# ── 5. Launch ────────────────────────────────────────────────────────────
-echo "🚀 Launching..."
 open "$APP_DIR"
 
 cat <<'EOF'
 
-✅ Installed.
+✅ Installé. Tes sessions Claude Code apparaissent dans la Touch Bar.
 
-Next steps:
-  • Grant Accessibility access when prompted
-    (System Settings ▸ Privacy & Security ▸ Accessibility → enable ClaudeTouchBar).
-  • Open a NEW Claude Code session — the hooks only attach to sessions started
-    after install. Its button appears in the Touch Bar.
-
-Quit any time from the 🤖 menu-bar item.
+  • Au premier appui sur une pastille, autorise ClaudeTouchBar à contrôler
+    Terminal : c'est ce qui permet d'ouvrir le bon onglet.
+  • Barre fermée avec ✕ ? Menu 🤖 ▸ Afficher dans la Touch Bar.
 EOF

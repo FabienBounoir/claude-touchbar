@@ -1,57 +1,48 @@
 import AppKit
-import ApplicationServices
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var monitor: SessionMonitor!
+    private let configStore = ConfigStore()
+    private let monitor = SessionMonitor()
     private var touchBar: TouchBarController!
     private var statusBar: StatusBarItem!
-    private var configStore: ConfigStore!
-    private var preferences: PreferencesWindowController!
+    private lazy var preferences = PreferencesWindowController(store: configStore)
 
-    private var rawSessions: [ClaudeSession] = []
-    private var refreshTimer: Timer?
+    private var sessions: [ClaudeSession] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Prompt for Accessibility permission (needed to focus terminal windows).
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-
-        configStore = ConfigStore()
         configStore.start()
-
-        statusBar = StatusBarItem(configStore: configStore)
         touchBar = TouchBarController(config: configStore.config)
-        preferences = PreferencesWindowController(store: configStore)
-        monitor = SessionMonitor()
+        statusBar = StatusBarItem(configStore: configStore)
 
         statusBar.onOpenPreferences = { [weak self] in self?.preferences.show() }
-
+        statusBar.onShowTouchBar = { [weak self] in self?.touchBar.show() }
         configStore.onChange = { [weak self] config in
             self?.touchBar.apply(config: config)
             self?.preferences.refresh(config)
             self?.refreshUI()
         }
-
         monitor.onSessionsChanged = { [weak self] sessions in
-            DispatchQueue.main.async {
-                self?.rawSessions = sessions
-                self?.refreshUI()
-            }
+            self?.sessions = sessions
+            self?.refreshUI()
         }
+        monitor.start()
 
-        // Re-evaluate periodically so idle-timeout and re-sorting happen even
-        // when no session file changes.
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        // Catches what no file change announces: crashed sessions, idle timeout.
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.monitor.reload()
             self?.refreshUI()
         }
 
-        refreshUI()
-        monitor.start()
+        // Open at login from the first run on; the menu can turn it off.
+        if !UserDefaults.standard.bool(forKey: "loginItemOffered") {
+            UserDefaults.standard.set(true, forKey: "loginItemOffered")
+            do { try SMAppService.mainApp.register() } catch { NSLog("login item: %@", "\(error)") }
+        }
     }
 
-    /// Apply the idle timeout + sort, then push to the Touch Bar and menu bar.
     private func refreshUI() {
-        let display = SessionPresenter.display(rawSessions, config: configStore.config, now: Date())
+        let display = SessionPresenter.display(sessions, config: configStore.config, now: Date())
         touchBar.update(sessions: display)
         statusBar.update(sessions: display)
     }

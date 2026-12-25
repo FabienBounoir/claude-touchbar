@@ -16,19 +16,7 @@ let package = Package(
             ]
         ),
         // The menu-bar agent app that renders the Touch Bar.
-        .executableTarget(
-            name: "ClaudeTouchBar",
-            dependencies: ["DFRSupport"],
-            linkerSettings: [
-                .unsafeFlags([
-                    "-F", "/System/Library/PrivateFrameworks",
-                    "-framework", "DFRFoundation",
-                ])
-            ]
-        ),
-        // Standalone helper printing frontmost-window JSON.
-        .executableTarget(
-            name: "GetFrontmostWindow"
-        ),
+        .executableTarget(name: "ClaudeTouchBar", dependencies: ["DFRSupport"]),
+        .testTarget(name: "ClaudeTouchBarTests", dependencies: ["ClaudeTouchBar"]),
     ]
 )

@@ -19,6 +19,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     private var dimSlider: NSSlider!
     private var baseSlider: NSSlider!
     private var compactSwitch: NSButton!
+    private var fullWidthSwitch: NSButton!
     private var sortPopup: NSPopUpButton!
     private var idleSlider: NSSlider!
     private var idleLabel: NSTextField!
@@ -34,7 +35,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     init(store: ConfigStore) {
         self.store = store
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 750),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false)
         window.title = "Préférences — Claude Touch Bar"
@@ -62,6 +63,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         dimSlider?.doubleValue = Double(cfg.blinkDimAlpha)
         baseSlider?.doubleValue = Double(cfg.baseAlpha)
         compactSwitch?.state = cfg.compact ? .on : .off
+        fullWidthSwitch?.state = cfg.fullWidth ? .on : .off
         sortPopup?.selectItem(at: sortModes.firstIndex(of: cfg.sort) ?? 0)
         idleSlider?.doubleValue = cfg.idleAfterSeconds
         idleLabel?.stringValue = idleText(cfg.idleAfterSeconds)
@@ -123,6 +125,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
 
         compactSwitch = NSButton(checkboxWithTitle: "Mode compact (icône seule)",
                                  target: self, action: #selector(compactToggled))
+        fullWidthSwitch = NSButton(checkboxWithTitle: "Pleine largeur (masque luminosité et volume)",
+                                   target: self, action: #selector(fullWidthToggled))
 
         sortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         sortPopup.addItems(withTitles: ["Attention d'abord", "Plus récent", "Nom"])
@@ -143,6 +147,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         grid.addRow(with: [rightLabel("Intensité (creux)"), dimSlider])
         grid.addRow(with: [rightLabel("Intensité (normale)"), baseSlider])
         grid.addRow(with: [NSGridCell.emptyContentView, compactSwitch])
+        grid.addRow(with: [NSGridCell.emptyContentView, fullWidthSwitch])
         grid.addRow(with: [rightLabel("Tri"), sortPopup])
         grid.addRow(with: [rightLabel("Inactif après"), hstack([idleSlider, idleLabel])])
         grid.column(at: 0).xPlacement = .trailing
@@ -171,7 +176,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             let picker = NSButton(title: "😀", target: self, action: #selector(pickEmoji))
             picker.bezelStyle = .rounded
             picker.setButtonType(.momentaryPushIn)
-            picker.toolTip = "Choisir un emoji…"
+            picker.toolTip = "Choisir un emoji… (« \(SessionPill.spark) » = l'étoile animée de Claude)"
             picker.widthAnchor.constraint(equalToConstant: 34).isActive = true
             emojiPickerState[ObjectIdentifier(picker)] = state
 
@@ -304,6 +309,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
 
     @objc private func compactToggled(_ sender: NSButton) {
         mutate { $0.compact = sender.state == .on }
+    }
+
+    @objc private func fullWidthToggled(_ sender: NSButton) {
+        mutate { $0.fullWidth = sender.state == .on }
     }
 
     @objc private func sortChanged(_ sender: NSPopUpButton) {

@@ -21,6 +21,7 @@ struct Config {
     var blinkDimAlpha: CGFloat
     var baseAlpha: CGFloat
     var compact: Bool            // show only the icon (no directory name)
+    var fullWidth: Bool          // cover the Control Strip too
     var sort: SessionSort
     var idleAfterSeconds: Double // 0 = never; otherwise stale non-attention sessions show as idle
     var styles: [SessionState: StateStyle]
@@ -37,11 +38,12 @@ struct Config {
         blinkDimAlpha: 0.12,
         baseAlpha: 0.35,
         compact: false,
+        fullWidth: false,
         sort: .attention,
         idleAfterSeconds: 600,
         styles: [
             .starting:         StateStyle(icon: "🔄", symbol: "", color: NSColor(hex: "#8E8E93")!, blink: false),
-            .thinking:         StateStyle(icon: "🤔", symbol: "", color: NSColor(hex: "#FF9F0A")!, blink: false),
+            .thinking:         StateStyle(icon: SessionPill.spark, symbol: "", color: NSColor(hex: "#D97757")!, blink: false),
             .tool_running:     StateStyle(icon: "⚙️", symbol: "", color: NSColor(hex: "#FF9F0A")!, blink: false),
             .waiting_input:    StateStyle(icon: "💬", symbol: "", color: NSColor(hex: "#0A84FF")!, blink: true),
             .waiting_approval: StateStyle(icon: "❓", symbol: "", color: NSColor(hex: "#FFD60A")!, blink: true),
@@ -60,6 +62,7 @@ final class ConfigStore {
     private let dir = NSString(string: "~/.config/claude-touchbar").expandingTildeInPath
     private var path: String { "\(dir)/config.json" }
     private var stream: FSEventStreamRef?
+    private var lastSaved: Data?
 
     var fileURL: URL { URL(fileURLWithPath: path) }
 
@@ -80,20 +83,11 @@ final class ConfigStore {
         onChange?(c)
     }
 
-    func reloadFromDisk() {
-        config = loadOrDefault()
-        onChange?(config)
-    }
-
     func resetToDefault() {
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try? Self.defaultJSON.data(using: .utf8)?.write(to: fileURL)
-        config = loadOrDefault()
-        onChange?(config)
+        update { $0 = .default }
     }
 
     func openInEditor() { NSWorkspace.shared.open(fileURL) }
-    func revealInFinder() { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }
 
     private func save(_ c: Config) {
         var states: [String: Any] = [:]
@@ -109,6 +103,7 @@ final class ConfigStore {
             "blinkDimAlpha": Double(c.blinkDimAlpha),
             "baseAlpha": Double(c.baseAlpha),
             "compact": c.compact,
+            "fullWidth": c.fullWidth,
             "sort": c.sort.rawValue,
             "idleAfterSeconds": c.idleAfterSeconds,
             "states": states,
@@ -116,6 +111,7 @@ final class ConfigStore {
         guard let data = try? JSONSerialization.data(
             withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        lastSaved = data
         try? data.write(to: fileURL)
     }
 
@@ -132,6 +128,7 @@ final class ConfigStore {
         if let v = json["blinkDimAlpha"] as? Double { cfg.blinkDimAlpha = CGFloat(max(0, min(1, v))) }
         if let v = json["baseAlpha"] as? Double { cfg.baseAlpha = CGFloat(max(0, min(1, v))) }
         if let v = json["compact"] as? Bool { cfg.compact = v }
+        if let v = json["fullWidth"] as? Bool { cfg.fullWidth = v }
         if let v = json["sort"] as? String, let s = SessionSort(rawValue: v) { cfg.sort = s }
         if let v = json["idleAfterSeconds"] as? Double, v >= 0 { cfg.idleAfterSeconds = v }
 
@@ -152,9 +149,7 @@ final class ConfigStore {
     // MARK: - Default file
 
     private func writeDefaultIfMissing() {
-        guard !FileManager.default.fileExists(atPath: path) else { return }
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try? Self.defaultJSON.data(using: .utf8)?.write(to: URL(fileURLWithPath: path))
+        if !FileManager.default.fileExists(atPath: path) { save(.default) }
     }
 
     // MARK: - Watching
@@ -167,6 +162,9 @@ final class ConfigStore {
         let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
             guard let info = info else { return }
             let store = Unmanaged<ConfigStore>.fromOpaque(info).takeUnretainedValue()
+            // Our own save coming back: reloading would fight the control
+            // being edited in the Preferences window.
+            guard FileManager.default.contents(atPath: store.path) != store.lastSaved else { return }
             let new = store.loadOrDefault()
             store.config = new
             DispatchQueue.main.async { store.onChange?(new) }
@@ -177,33 +175,9 @@ final class ConfigStore {
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents))
         guard let stream = stream else { return }
-        FSEventStreamScheduleWithRunLoop(stream, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
     }
-
-    // Human-friendly starter file. Mirrors Config.default.
-    static let defaultJSON = """
-    {
-      "blinkEnabled": true,
-      "blinkIntervalSeconds": 0.6,
-      "blinkDimAlpha": 0.12,
-      "baseAlpha": 0.35,
-      "compact": false,
-      "sort": "attention",
-      "idleAfterSeconds": 600,
-      "_help": "icon = emoji. symbol = optional SF Symbol name (overrides icon). color = hex. blink = pulse. sort = attention|recent|name. compact = icon only. idleAfterSeconds = stale non-attention sessions show idle (0 = never).",
-      "states": {
-        "starting":         { "icon": "🔄", "symbol": "", "color": "#8E8E93", "blink": false },
-        "thinking":         { "icon": "🤔", "symbol": "", "color": "#FF9F0A", "blink": false },
-        "tool_running":     { "icon": "⚙️", "symbol": "", "color": "#FF9F0A", "blink": false },
-        "waiting_input":    { "icon": "💬", "symbol": "", "color": "#0A84FF", "blink": true },
-        "waiting_approval": { "icon": "❓", "symbol": "", "color": "#FFD60A", "blink": true },
-        "done":             { "icon": "✅", "symbol": "", "color": "#34C759", "blink": true },
-        "error":            { "icon": "❌", "symbol": "", "color": "#FF453A", "blink": true },
-        "idle":             { "icon": "💤", "symbol": "", "color": "#8E8E93", "blink": false }
-      }
-    }
-    """
 }
 
 extension NSColor {
